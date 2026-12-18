@@ -1,5 +1,10 @@
 terraform {
   required_version = ">= 1.6"
+
+  backend "gcs" {
+    bucket = "project-18e29d52-ab54-44af-838-tfstate"
+    prefix = "r2e-infra"
+  }
   required_providers {
     google = {
       source = "hashicorp/google"
@@ -13,9 +18,7 @@ provider "google" {
   zone    = var.zone
 }
 
-locals {
-  deployer = "serviceAccount:github-deployer@${var.project_id}.iam.gserviceaccount.com"
-}
+
 
 resource "google_compute_instance" "r2e" {
   name         = "r2e-vm"
@@ -39,23 +42,12 @@ resource "google_compute_instance" "r2e" {
   metadata = {
     enable-oslogin = "TRUE"
     compose-yml    = file("${path.module}/docker-compose.yml")
+    deploy-script  = file("${path.module}/r2e-deploy.sh")
+    sudoers        = "${join("\n", [for app, sa in google_service_account.deployer : "sa_${sa.unique_id} ALL=(root) NOPASSWD: /usr/local/bin/r2e-deploy ${app} *"])}\n"
+    prometheus-yml = file("${path.module}/prometheus.yml")
+    rules-yml      = file("${path.module}/rules.yml") 
   }
 
   metadata_startup_script = file("${path.module}/startup.sh")
 }
 
-resource "google_compute_instance_iam_member" "deployer_login" {
-  project       = var.project_id
-  zone          = var.zone
-  instance_name = google_compute_instance.r2e.name
-  role          = "roles/compute.osAdminLogin"
-  member        = local.deployer
-}
-
-resource "google_compute_instance_iam_member" "deployer_viewer" {
-  project       = var.project_id
-  zone          = var.zone
-  instance_name = google_compute_instance.r2e.name
-  role          = "roles/compute.viewer"
-  member        = local.deployer
-}
